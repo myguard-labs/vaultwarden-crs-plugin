@@ -71,6 +71,35 @@ jobs:
           done
           echo "✓ All regression test files reference valid rule IDs"
 
+      - name: Check source archive contents
+        run: |
+          # GitHub serves git-archive tarballs of this repo. CRS plugin
+          # installers search them recursively for *-config.conf, so only
+          # plugins/ may carry one; CI/test wiring must stay out
+          # (export-ignore in .gitattributes).
+          set -euo pipefail
+          listing=$(mktemp)
+          git archive --format=tar HEAD | tar -t > "$listing"
+          status=0
+          conf_re='(^|/)[^/]*-config\.conf$'
+          stray=$(grep -E "$conf_re" "$listing" | grep -v '^plugins/' || true)
+          if [ -n "$stray" ]; then
+            echo "ERROR: *-config.conf outside plugins/ in source archive:"
+            echo "$stray"
+            status=1
+          fi
+          ci=$(grep -E '^(tests|\.github)/' "$listing" || true)
+          if [ -n "$ci" ]; then
+            echo "ERROR: CI/test wiring present in source archive:"
+            echo "$ci"
+            status=1
+          fi
+          rm -f "$listing"
+          if [ "$status" -ne 0 ]; then
+            exit 1
+          fi
+          echo "OK: source archive ships no stray config or CI/test wiring"
+
   plugin-lint:
     needs: validate-files
     # Official OWASP CRS plugin lint (pinned SHA for v3.0.0).
