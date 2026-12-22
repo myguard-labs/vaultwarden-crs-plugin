@@ -73,6 +73,12 @@ for eng in $ENGINES; do
     POST /api/sends/access 'Content-Length: 0\r\n' ''
   check_request 'Bodyless POST without Content-Length' pass \
     POST /api/sends/access/file/a1 '' ''
+  check_request 'Bodyless attachment deletion without Content-Type' pass \
+    POST /api/ciphers/a1/attachment/b2/delete '' ''
+  check_request 'Mounted bodyless admin attachment deletion' pass \
+    POST /Vault/api/ciphers/a1/attachment/b2/delete-admin 'Content-Length: 0\r\n' '' mixed-case-basepath.local
+  check_request 'A payload on attachment deletion still requires Content-Type' deny \
+    POST /api/ciphers/a1/attachment/b2/delete 'Content-Length: 2\r\n' '{}'
   check_request 'Bodyless PUT with zero Content-Length' pass \
     PUT /api/organizations/a1/users/revoke-self 'Content-Length: 0\r\n' ''
   check_request 'Payload on a bodyless route still requires Content-Type' deny \
