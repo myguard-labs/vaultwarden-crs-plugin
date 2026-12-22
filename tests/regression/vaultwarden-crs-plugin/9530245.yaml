@@ -102,3 +102,97 @@ tests:
           retry_once: true
           log:
             no_expect_ids: [9530245]
+  - test_id: 7
+    desc: "SSO authorize accepts the source-declared names and exposes the value"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: ci.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: GET
+          uri: "/identity/connect/authorize?client_id=web&redirect_uri=https%3A%2F%2Fexample.org&response_type=code&scope=api&state=state&code_challenge=fixture-value&code_challenge_method=S256&response_mode=query&domain_hint=example.org&ssoToken=example"
+        output:
+          retry_once: true
+          log:
+            expect_ids: [9900018]
+            no_expect_ids: [9530245]
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: ci.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: GET
+          uri: "/identity/connect/authorize?clientid=web&redirecturi=https%3A%2F%2Fexample.org&code_challenge=fixture-value"
+        output:
+          retry_once: true
+          log:
+            expect_ids: [9900018]
+            no_expect_ids: [9530245]
+  - test_id: 8
+    desc: "Organization queries accept the Rocket form fields"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: basepath.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: GET
+          uri: "/vault/api/ciphers/organization-details?organizationId=a1&includeMemberItems=true"
+        output:
+          retry_once: true
+          log:
+            no_expect_ids: [9530245]
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: ci.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: GET
+          uri: "/api/organizations/a1/users?includeCollections=true&includeGroups=true"
+        output:
+          retry_once: true
+          log:
+            no_expect_ids: [9530245]
+  - test_id: 9
+    desc: "A JSON POST can use the verified organizationId query name"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: ci.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+            Content-Type: "application/json"
+          port: 80
+          method: POST
+          uri: "/api/ciphers/purge?organizationId=a1"
+          data: "{}"
+        output:
+          retry_once: true
+          log:
+            no_expect_ids: [9530245]
+  - test_id: 10
+    desc: "An unrelated query name beside a verified name is still denied"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: ci.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: GET
+          uri: "/identity/connect/authorize?client_id=web&code_challenge_extra=sample"
+        output:
+          retry_once: true
+          log:
+            expect_ids: [9530245]

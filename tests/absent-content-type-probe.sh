@@ -1,5 +1,5 @@
 #!/bin/bash
-# Absent-Content-Type fail-open probe for 9530225 (plugin 2.2.1).
+# Absent-Content-Type checks for rule 9530225.
 #
 # WHY THIS IS NOT A go-ftw TEST: go-ftw injects a default Content-Type on every
 # request it sends (testoverride), so the "header is entirely absent" case
@@ -7,12 +7,9 @@
 # for the wrong reason. The request has to go over a raw socket. This script is
 # the executable record of that check.
 #
-# WHAT IT PROVES: a POST to /api with NO Content-Type header must still trip
-# 9530225. Before 2.2.1 the last chain link tested REQUEST_HEADERS:Content-Type
-# directly with a negated operator; a negated operator against an ABSENT
-# variable never matches, so the chain broke and the request FAILED OPEN.
-# 2.2.1 seeds the value into TX first (9530224), giving it a definite empty
-# value when the header is missing.
+# A missing header is rejected on JSON routes. Verified bodyless routes can
+# omit it when there is no transfer coding and the declared length is zero
+# or absent. A nonzero length with no Content-Type is still rejected.
 #
 # Requires the integration stack up:
 #   docker compose -f tests/integration/docker-compose.yml up -d
@@ -33,24 +30,67 @@ case "${1:-both}" in
 esac
 
 fail=0
+check_request() {
+  local desc=$1 expectation=$2 method=$3 uri=$4 framing=$5 body=$6
+  local host=${7:-ci.local}
+
+  sudo truncate -s 0 "$log" 2>/dev/null || : > "$log"
+
+  printf '%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: OWASP CRS\r\nAccept: */*\r\nConnection: close\r\n%b\r\n%s' \
+    "$method" "$uri" "$host" "$framing" "$body" | timeout 5 nc localhost "$port" >/dev/null 2>&1
+  sleep 1
+  sudo chmod -R a+rX tests/logs 2>/dev/null || :
+
+  if ! sudo grep -Fq "$method $uri HTTP/1.1" "$log" 2>/dev/null; then
+    echo "FAIL $name: $desc (request missing from audit log)"
+    fail=1
+    return
+  fi
+
+  local actual=pass
+  if sudo grep -q '\[id "9530225"\]' "$log" 2>/dev/null; then
+    actual=deny
+  fi
+  if [ "$actual" = "$expectation" ]; then
+    echo "PASS $name: $desc"
+  else
+    echo "FAIL $name: $desc (expected $expectation, got $actual)"
+    fail=1
+  fi
+}
+
 for eng in $ENGINES; do
   name=${eng%%:*}; port=${eng##*:}
   log="tests/logs/$name/audit.log"
 
-  # Truncate first: re-reading a stale tail would report a PREVIOUS run's hit.
-  sudo truncate -s 0 "$log" 2>/dev/null || : > "$log"
-
-  printf 'POST /api/ciphers HTTP/1.1\r\nHost: ci.local\r\nContent-Length: 3\r\n\r\nx=1' \
-    | timeout 5 nc localhost "$port" >/dev/null 2>&1
-  sleep 1
-  sudo chmod -R a+rX tests/logs 2>/dev/null || :
-
-  if sudo grep -q '\[id "9530225"\]' "$log" 2>/dev/null; then
-    echo "PASS $name: 9530225 fired on absent Content-Type"
-  else
-    echo "FAIL $name: 9530225 did NOT fire -- absent-variable fail-open is back"
-    fail=1
-  fi
+  check_request 'JSON route with a body and no Content-Type' deny \
+    POST /api/ciphers 'Content-Length: 3\r\n' 'x=1'
+  check_request 'JSON route rejects two identical Content-Type fields' deny \
+    POST /api/ciphers 'Content-Length: 2\r\nContent-Type: application/json\r\nContent-Type: application/json\r\n' '{}'
+  check_request 'Empty JSON route still requires Content-Type' deny \
+    POST /api/sends/file/v2 'Content-Length: 0\r\n' ''
+  check_request 'Bodyless POST with zero Content-Length' pass \
+    POST /api/sends/access 'Content-Length: 0\r\n' ''
+  check_request 'Bodyless POST without Content-Length' pass \
+    POST /api/sends/access/file/a1 '' ''
+  check_request 'Bodyless attachment deletion without Content-Type' pass \
+    POST /api/ciphers/a1/attachment/b2/delete '' ''
+  check_request 'Mounted bodyless admin attachment deletion' pass \
+    POST /Vault/api/ciphers/a1/attachment/b2/delete-admin 'Content-Length: 0\r\n' '' mixed-case-basepath.local
+  check_request 'A payload on attachment deletion still requires Content-Type' deny \
+    POST /api/ciphers/a1/attachment/b2/delete 'Content-Length: 2\r\n' '{}'
+  check_request 'Bodyless PUT with zero Content-Length' pass \
+    PUT /api/organizations/a1/users/revoke-self 'Content-Length: 0\r\n' ''
+  check_request 'Payload on a bodyless route still requires Content-Type' deny \
+    POST /api/sends/access 'Content-Length: 3\r\n' 'x=1'
+  check_request 'Chunked framing on a bodyless route still requires Content-Type' deny \
+    POST /api/sends/access 'Transfer-Encoding: chunked\r\n' $'0\r\n\r\n'
+  check_request 'Bodyless Send POST accepts Content-Length 00' pass \
+    POST /Vault/api/sends/access/file/a1 'Content-Length: 00\r\n' '' mixed-case-basepath.local
+  check_request 'Mixed-case mount accepts a bodyless organization PUT' pass \
+    PUT /Vault/api/organizations/a1/users/revoke-self '' '' mixed-case-basepath.local
+  check_request 'Bodyless exception still requires the exact app route casing' deny \
+    POST /Vault/api/Sends/access/file/a1 'Content-Length: 0\r\n' '' mixed-case-basepath.local
 done
 
 exit "$fail"

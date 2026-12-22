@@ -1,0 +1,358 @@
+---
+meta:
+  author: "eilander"
+  description: "Vaultwarden phase-1 extension to the CRS allowed methods"
+rule_id: 9530112
+tests:
+  # Default CRS 901600 and 911100 are loaded after the plugin's before file.
+  # The same PUT must fire 911100 when the plugin is disabled. A late setter
+  # would make the enabled case fire 911100 too.
+  - test_id: 1
+    desc: "Root API PUT reaches the CRS method check with PUT added"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: ci.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+            Content-Type: "application/json"
+          port: 80
+          method: PUT
+          uri: "/api/ciphers/a1"
+          data: "{}"
+        output:
+          retry_once: true
+          log:
+            no_expect_ids: [911100, 9530220, 9530225]
+  - test_id: 2
+    desc: "Root API DELETE is accepted independently of positive security"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: possec-off.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: DELETE
+          uri: "/api/ciphers/a1"
+        output:
+          retry_once: true
+          log:
+            no_expect_ids: [911100, 9530220, 9530225]
+  - test_id: 3
+    desc: "Disabled plugin leaves the default CRS PUT policy in effect"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: plugin-off.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+            Content-Type: "application/json"
+          port: 80
+          method: PUT
+          uri: "/api/ciphers/a1"
+          data: "{}"
+        output:
+          retry_once: true
+          log:
+            expect_ids: [911100]
+  - test_id: 4
+    desc: "Configured mount allows API PUT"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: basepath.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+            Content-Type: "application/json"
+          port: 80
+          method: PUT
+          uri: "/vault/api/ciphers/a1"
+          data: "{}"
+        output:
+          retry_once: true
+          log:
+            no_expect_ids: [911100, 9530220, 9530225]
+  - test_id: 5
+    desc: "Configured mount allows API DELETE"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: basepath.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: DELETE
+          uri: "/vault/api/ciphers/a1"
+        output:
+          retry_once: true
+          log:
+            no_expect_ids: [911100, 9530220, 9530225]
+  - test_id: 6
+    desc: "Configured mount excludes the unmounted API path"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: basepath.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+            Content-Type: "application/json"
+          port: 80
+          method: PUT
+          uri: "/api/ciphers/a1"
+          data: "{}"
+        output:
+          retry_once: true
+          log:
+            expect_ids: [911100]
+  - test_id: 7
+    desc: "Configured mount excludes another prefix"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: basepath.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: DELETE
+          uri: "/other/api/ciphers/a1"
+        output:
+          retry_once: true
+          log:
+            expect_ids: [911100]
+  - test_id: 8
+    desc: "Unset mount recognizes the root only for method extensions"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: ci.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: DELETE
+          uri: "/vault/api/ciphers/a1"
+        output:
+          retry_once: true
+          log:
+            expect_ids: [911100]
+  - test_id: 9
+    desc: "API lookalike leaves the default CRS method policy in effect"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: ci.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: DELETE
+          uri: "/apix/ciphers/a1"
+        output:
+          retry_once: true
+          log:
+            expect_ids: [911100]
+  - test_id: 10
+    desc: "CRS and Vaultwarden both check unrelated methods on the API"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: ci.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: PATCH
+          uri: "/api/ciphers/a1"
+        output:
+          retry_once: true
+          log:
+            expect_ids: [911100, 9530220]
+  - test_id: 11
+    desc: "Admin can unlink a user SSO identity via DELETE"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: ci.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: DELETE
+          uri: "/admin/users/a1/sso"
+        output:
+          retry_once: true
+          log:
+            no_expect_ids: [911100, 9530220, 9530225]
+  - test_id: 12
+    desc: "Mounted admin can unlink a user SSO identity via DELETE"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: basepath.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: DELETE
+          uri: "/vault/admin/users/a1/sso"
+        output:
+          retry_once: true
+          log:
+            no_expect_ids: [911100, 9530220, 9530225]
+  - test_id: 13
+    desc: "The admin SSO route receives no PUT extension"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: ci.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+            Content-Type: "application/json"
+          port: 80
+          method: PUT
+          uri: "/admin/users/a1/sso"
+          data: "{}"
+        output:
+          retry_once: true
+          log:
+            expect_ids: [911100]
+  - test_id: 14
+    desc: "An unrelated admin route receives no DELETE extension"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: ci.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: DELETE
+          uri: "/admin/users/a1"
+        output:
+          retry_once: true
+          log:
+            expect_ids: [911100]
+  - test_id: 15
+    desc: "Root admin DELETE is outside the configured mount"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: basepath.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: DELETE
+          uri: "/admin/users/a1/sso"
+        output:
+          retry_once: true
+          log:
+            expect_ids: [911100]
+  - test_id: 16
+    desc: "The admin kill switch still denies the official DELETE route"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: admin-off.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: DELETE
+          uri: "/admin/users/a1/sso"
+        output:
+          retry_once: true
+          log:
+            expect_ids: [9530250]
+            no_expect_ids: [911100]
+  - test_id: 17
+    desc: "Root API DELETE is evaluated on the normalized path"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: ci.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: DELETE
+          uri: "/./api/ciphers/a1"
+        output:
+          retry_once: true
+          log:
+            no_expect_ids: [911100, 9530220, 9530225]
+  - test_id: 18
+    desc: "Mounted API PUT is normalized before the configured mount match"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: basepath.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+            Content-Type: "application/json"
+          port: 80
+          method: PUT
+          uri: "/./vault//api/ciphers/a1"
+          data: "{}"
+        output:
+          retry_once: true
+          log:
+            no_expect_ids: [911100, 9530220, 9530225]
+  - test_id: 19
+    desc: "A normalized route outside the API retains the CRS method policy"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: basepath.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: DELETE
+          uri: "/vault//notifications/hub"
+        output:
+          retry_once: true
+          log:
+            expect_ids: [911100]
+  - test_id: 20
+    desc: "A normalized API route still requires the plugin to be enabled"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: plugin-off.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: DELETE
+          uri: "/./api/ciphers/a1"
+        output:
+          retry_once: true
+          log:
+            expect_ids: [911100]
+  - test_id: 21
+    desc: "Mounted admin SSO DELETE is evaluated on the normalized path"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: basepath.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: DELETE
+          uri: "/vault/admin//users/a1/sso"
+        output:
+          retry_once: true
+          log:
+            no_expect_ids: [911100, 9530220, 9530225]

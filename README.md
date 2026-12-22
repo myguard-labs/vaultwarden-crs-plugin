@@ -16,13 +16,10 @@ down to Vaultwarden's known route map.
 > **Why this differs from a form-app plugin.** Vaultwarden is a JSON API:
 > the web vault, browser extensions, mobile, desktop and the Bitwarden CLI
 > all POST `application/json` bodies whose argument **names** are JSON keys
-> that vary per endpoint and per client version. A vimbadmin-style
-> `ARGS_NAMES` allowlist would therefore false-block real clients. This
-> plugin **deliberately ships no arg-name allowlist** — its positive-security
-> layer is a **PATH allowlist** only. Bodies are end-to-end encrypted
-> (EncString `2.<iv>|<ct>|<mac>` blobs + base64), so the before-rules strip
-> the known-noisy base64/SQLi/PHP target families on the encrypted write
-> paths rather than weakening the whole engine.
+> that vary per endpoint and per client version. The optional argument-name
+> allowlist covers token form fields and query strings. JSON body keys can
+> vary with the client. The before-rules handle false positives from encrypted
+> fields and base64 on the known write paths.
 
 It does two things:
 
@@ -38,26 +35,40 @@ It does two things:
    `/admin`, `/events`, `/icons`, `/notifications`, `/attachments`, the
    built-in static routes and the web-vault static tree) is denied. This
    stops the usual `/.env` / `/wp-login.php` scanner noise before it reaches
-   the backend, regardless of payload. **No arg-name allowlist** (see above).
+   the backend. The argument-name allowlist has its own switch.
 
 The route map is derived from Vaultwarden's source
 (`src/main.rs` mount points + `src/api/web.rs` static routes) **and** the
-bundled `web-vault` static tree extracted from `vaultwarden/server:latest` —
-not guessed. It was last re-verified against source commit `169aa5e`.
+checksummed web-vault distribution. It was last verified against Vaultwarden
+1.38.0 (`d9c15a57`) and web-vault v2026.11.5. Both allowlist branches cover
+the 303 HTTP assets, including the hashed manifest. The archive also contains
+the `.nojekyll` build marker.
 
-The positive-security layer also: enforces an **HTTP-method
-allowlist** (only `GET/POST/PUT/DELETE/HEAD/OPTIONS` — `TRACE`, `CONNECT`,
-`PATCH`, junk verbs are denied, `9530220`); requires **`application/json`** on
-`/api` writes (except multipart `/api/sends/file*` and cipher attachment
-uploads, `9530225`); **anchors static-file extensions to a single path
-segment** so a deep fake path like `/x/y/z.json` no longer slips through; and
-**feeds the CRS inbound anomaly score** on every block, so fail2ban / CRS DOS
-layers see the probe instead of a silent 404.
+The positive-security layer limits HTTP methods to
+`GET/POST/PUT/DELETE/HEAD/OPTIONS` (`9530220`) and checks the media type on
+`/api` POST and PUT (`9530225`). Both v2 upload initialization endpoints
+require `application/json`. The specific Send and cipher file upload POST
+routes require `multipart/form-data`, including legacy `/api/sends/file`
+on Vaultwarden 1.37. Verified bodyless client operations can omit Content-Type
+when the request has no transfer coding and its Content-Length is zero or
+absent.
+
+The plugin accepts all-zero decimal Content-Length values such as `00` on
+these bodyless requests. Core CRS rule `920340` independently checks for the
+literal `0` when Content-Type is absent, so it can still score `00`.
+[RFC 9110 §8.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6)
 
 ## Requirements
 
 - CRS Version 4.0 or newer
 - ModSecurity compatible Web Application Firewall
+
+CRS 4.31 and newer append the enabled plugin's scoped method additions before
+rule `911100` evaluates the method list. The extension adds `PUT` and
+`DELETE` for `/api/`, and `DELETE` for `/admin/users/<id>/sso`. This works
+with positive security off. Earlier CRS releases use their existing method
+policy. If those releases need extra methods, configure the allowed list
+for the Vaultwarden vhost.
 
 ## Install
 
@@ -80,9 +91,9 @@ Edit `vaultwarden-config.conf`:
 |---|---|---|
 | `tx.vaultwarden-plugin_enabled` | `0` | Master on/off. **OFF by default** — the plugin weakens CRS on the Vaultwarden routes, so it must be enabled per vhost, not globally. Set to `1` only in the Vaultwarden server/location block (see Roll-out). |
 | `tx.vaultwarden-plugin_positive_security` | `0` | **Independent** opt-in for the path-allowlist layer (`9530230`, plus the `9530220` method and `9530225` Content-Type rules). Does **not** follow `_enabled` — it denies by default, so an unknown route is answered 404; enable only after a DetectionOnly burn-in. **Changed in 2.2.0:** this used to follow `_enabled`, so upgrading deployments must now set it to `1` explicitly to keep the allowlist running. **Fixed in 2.2.1:** this flag no longer gates the CVE-driven rules `9530234`/`9530235`/`9530236` — they run whenever the plugin is enabled. |
-| `tx.vaultwarden-plugin_argname_allowlist` | `0` | Experimental, **independent** opt-in for the arg-name allowlists (`9530240` token form fields, `9530245` GET query names). Does **not** follow `_enabled`; enable only after a DetectionOnly burn-in. |
+| `tx.vaultwarden-plugin_argname_allowlist` | `0` | Experimental opt-in for token form fields (`9530240`) and query-string names on any method (`9530245`). The plugin must also be enabled. Values follow the existing inspection policy for each route. Enable after a DetectionOnly burn-in. |
 | `tx.vaultwarden-plugin_admin_disabled` | `0` | **Independent** opt-in: deny `/admin` outright (`9530250`, returns 404). Removes the admin-panel RCE surface (CVE-2025-24364, GHSA-h6cc-rc6q-23j4). Does **not** follow `_enabled` — denying a real route must be a conscious choice. Turn on if you don't actively use the admin panel. |
-| `tx.vaultwarden-plugin_basepath` | *(unset)* | Optional, only meaningful with `_positive_security=1`. When Vaultwarden is reverse-proxied under a single leading path segment (e.g. `https://host/vault/...`), set this to that segment (e.g. `vault`) so the route allowlist REQUIRES it instead of tolerating any one arbitrary segment. Unset (default) keeps the wildcard-tolerant route map, which accepts one fabricated leading segment by design (multi-segment basepaths need the prefix group in `9530230`/`9530231`/`9530232` widened by hand — see the comments in `vaultwarden-after.conf`). New rules `9530229`/`9530231`/`9530232`. |
+| `tx.vaultwarden-plugin_basepath` | *(unset)* | Set to the literal single leading segment visible to the WAF, such as `vault` for `/vault/api/sync`. The CRS method extension uses the root when unset and requires the configured prefix on mounted deployments. The opt-in path allowlist accepts one arbitrary leading segment when unset and requires the literal segment when configured. |
 
 ### Advisory-driven rules
 
@@ -93,7 +104,7 @@ line on an unpatched backend and survive a future bypass of the upstream fix.
 | Rule | CVE | What it does |
 |---|---|---|
 | `9530235` | [CVE-2026-47160](https://github.com/dani-garcia/vaultwarden/security/advisories/GHSA-72vh-x5jq-m82g) | Denies bare **IP literals** in the `/icons/<domain>/icon.png` path. The CVE was an SSRF where the private-address check ran on the string form while the resolver accepted decimal (`2130706433`), hex (`0x7f000001`), octal (`0177.0.0.1`) and short-form (`127.1`) encodings of the same address. Rather than enumerate bypass encodings, the rule rejects the whole IP-literal class — a favicon domain is always a hostname. |
-| `9530236` | [CVE-2026-47158](https://github.com/dani-garcia/vaultwarden/security/advisories/GHSA-pfp2-jhgq-6hg5), [CVE-2024-55225](https://github.com/dani-garcia/vaultwarden/security/advisories/GHSA-x7m9-mv49-fv73) | Denies **cross-site** requests to the SSO authorize/OIDC-callback routes, using `Sec-Fetch-Site` (browser-set, unforgeable by page JS). Requests with **no** `Sec-Fetch-Site` are allowed, so the Bitwarden CLI / mobile / desktop clients are unaffected — CSRF is a browser-only attack. `/identity/connect/token` is deliberately out of scope. |
+| `9530236` | [CVE-2026-47158](https://github.com/dani-garcia/vaultwarden/security/advisories/GHSA-pfp2-jhgq-6hg5), [CVE-2024-55225](https://github.com/dani-garcia/vaultwarden/security/advisories/GHSA-x7m9-mv49-fv73) | Denies requests to SSO authorize and callback routes when `Sec-Fetch-Site: cross-site` is present and `Sec-Fetch-Mode` differs from `navigate` or is absent. Cross-site navigations support IdP returns. Clients without `Sec-Fetch-Site` and the token exchange are outside this rule. |
 | `9530250` | [CVE-2025-24364](https://bi-zone.medium.com/exploring-cve-2025-24364-and-cve-2025-24365-in-vaultwarden-562ee308270f), [GHSA-h6cc-rc6q-23j4](https://github.com/dani-garcia/vaultwarden/security/advisories/GHSA-h6cc-rc6q-23j4) | Opt-in admin kill switch (see the toggle above). Both CVEs are post-auth RCE reachable only via `/admin`; removing the route removes the bug class. |
 
 **Rate-limited advisories are handled at the edge, not here.** The
@@ -131,14 +142,14 @@ On Apache/mod_security2, set the same variable inside the matching
 
 1. Install, then enable the plugin in the Vaultwarden vhost only
    (`setvar:tx.vaultwarden-plugin_enabled=1`). The exclusions are safe
-   immediately and never touch other vhosts on the same CRS engine.
+   immediately and never touch other vhosts on the same CRS engine. Set the
+   basepath in the same block for a single-segment mount.
 2. Optionally add the path allowlist — it is a separate opt-in
    (`setvar:tx.vaultwarden-plugin_positive_security=1`), because it denies by
    default. Do this in the same block, then run CRS in **DetectionOnly** and
-   watch the audit log for `9530230` hits — those are paths missing from the
-   route allowlist. If you front Vaultwarden with extra routes (a
-   reverse-proxy health check, a custom connector), add them to the inline
-   allowlist regex on rule `9530230` in `vaultwarden-after.conf`.
+   watch the audit log for `9530230` on the default route map or
+   `9530231`/`9530232` with a configured basepath. Add deployment-specific
+   routes to the applicable branch in `vaultwarden-after.conf`.
 3. Flip CRS back to blocking mode.
 
 > **Upgrading to 2.2.0:** `tx.vaultwarden-plugin_positive_security` no longer
@@ -181,7 +192,7 @@ Every push/PR runs six GitHub Actions workflows (all but Lint get a badge above)
 | Workflow | What it does |
 |---|---|
 | **Lint** | Rule-ID-range (9530000–9530999) / duplicate-ID / `@pmFromFile` / test-reference checks, then the official `coreruleset/crs-plugin-test-action` lint. |
-| **Integration Tests** | Plugin-structure gates (no host gate, opt-in allowlist, **no `ARGS_NAMES` allowlist**, conditional config defaults, `ver:` on every rule). |
+| **Integration Tests** | Plugin structure, opt-in defaults, argument allowlist scope and rule version tags. |
 | **Apache/v2** | Runs the go-ftw regression suite on real Apache httpd + mod_security2 (`apache2ctl -t` gates parse). |
 | **NGINX/v3** | Same suite on Angie + libmodsecurity3 3.0.14 — a production mirror (`angie -t` gates parse). |
 | **NGINX/Coraza** | Loads every plugin file into `coraza.NewWAF()` then replays runtime transactions — Coraza fails hard at config load where ModSecurity warns, and load-OK ≠ fires (PRs only). |
