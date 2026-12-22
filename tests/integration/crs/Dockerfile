@@ -20,7 +20,7 @@ FROM debian:bookworm-slim
 
 # Production ships modsecurity-crs from deb.myguard.nl. Pin the package
 # version; overridable via --build-arg if the repo moves forward.
-ARG CRS_DEB_VERSION=4.31.0+1.261130-3myguard1~bookworm
+ARG CRS_DEB_VERSION=4.31.0+14.261221-3myguard1~bookworm
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl gnupg \

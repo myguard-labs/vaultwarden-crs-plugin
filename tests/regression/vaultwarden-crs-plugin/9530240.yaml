@@ -114,3 +114,89 @@ tests:
           retry_once: true
           log:
             expect_ids: [9530240]
+  - test_id: 7
+    desc: "Server token fields pass for Send access and device login"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: ci.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+            Content-Type: "application/x-www-form-urlencoded"
+          port: 80
+          method: POST
+          uri: "/identity/connect/token"
+          data: "grant_type=send_access&email=user%40example.org&otp=123456&token=sample&device_response=sample"
+        output:
+          retry_once: true
+          log:
+            no_expect_ids: [9530240]
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: basepath.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+            Content-Type: "application/x-www-form-urlencoded"
+          port: 80
+          method: POST
+          uri: "/vault/identity/connect/token"
+          data: "grant_type=webauthn&deviceresponse=sample"
+        output:
+          retry_once: true
+          log:
+            no_expect_ids: [9530240]
+  - test_id: 8
+    desc: "Official client-only form names pass while their values remain visible"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: ci.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+            Content-Type: "application/x-www-form-urlencoded"
+          port: 80
+          method: POST
+          uri: "/identity/connect/token"
+          data: "grant_type=authorization_code&redirect_uri=fixture-value&newDeviceOtp=123456"
+        output:
+          retry_once: true
+          log:
+            expect_ids: [9900018]
+            no_expect_ids: [9530240]
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: ci.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+            Content-Type: "application/x-www-form-urlencoded"
+          port: 80
+          method: POST
+          uri: "/identity/connect/token"
+          data: "grant_type=password&redirect_uri=https%3A%2F%2Fexample.org&newDeviceOtp=fixture-value"
+        output:
+          retry_once: true
+          log:
+            expect_ids: [9900018]
+            no_expect_ids: [9530240]
+  - test_id: 9
+    desc: "An unrelated token field is still denied beside a verified field"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: ci.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+            Content-Type: "application/x-www-form-urlencoded"
+          port: 80
+          method: POST
+          uri: "/identity/connect/token"
+          data: "grant_type=password&newDeviceOtp=123456&newDeviceOtpExtra=hello"
+        output:
+          retry_once: true
+          log:
+            expect_ids: [9530240]

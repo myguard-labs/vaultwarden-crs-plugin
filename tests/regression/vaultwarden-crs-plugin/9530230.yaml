@@ -581,3 +581,74 @@ tests:
           retry_once: true
           log:
             expect_ids: [9530230]
+  - test_id: 36
+    desc: "Served assets leave the inbound score alone"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: path-score.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: GET
+          uri: /cca56971e438d22818d6.json
+        output:
+          retry_once: true
+          log:
+            no_expect_ids: [9530230, 9530231, 9530232, 9900020]
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: path-score-basepath.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: GET
+          uri: /vault/cca56971e438d22818d6.json
+        output:
+          retry_once: true
+          log:
+            no_expect_ids: [9530230, 9530231, 9530232, 9900020]
+  - test_id: 37
+    desc: "Each path rule still scores when it denies"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: path-score.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: GET
+          uri: /unknown-route.txt
+        output:
+          retry_once: true
+          log:
+            expect_ids: [9530230, 9900020]
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: path-score-basepath.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: GET
+          uri: /other/api/sync
+        output:
+          retry_once: true
+          log:
+            expect_ids: [9530231, 9900020]
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: path-score-basepath.local
+            User-Agent: OWASP CRS
+            Accept: "*/*"
+          port: 80
+          method: GET
+          uri: /vault/unknown-route.txt
+        output:
+          retry_once: true
+          log:
+            expect_ids: [9530232, 9900020]
